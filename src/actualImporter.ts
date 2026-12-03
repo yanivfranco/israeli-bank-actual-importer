@@ -27,6 +27,40 @@ export type OnImportErrorArgs = {
   error: Error | Error[];
 };
 
+const jerusalemDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jerusalem",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/**
+ * Format a date as YYYY-MM-DD in the Asia/Jerusalem timezone, independent of the process TZ.
+ */
+export function formatJerusalemDate(date: string | Date): string {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) {
+    throw new Error(`Invalid transaction date: ${String(date)}`);
+  }
+  const parts = jerusalemDateFormatter.formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/**
+ * Build the Actual imported_id for a scraper transaction: `${identifier}|${YYYY-MM-DD}|${amountInteger}`.
+ * Banks may reuse the same identifier across months (and Actual dedups by imported_id first, ignoring date),
+ * so the Jerusalem-local transaction date and the integer amount are part of the id.
+ */
+export function buildImportedId(
+  identifier: string | number,
+  date: string | Date,
+  chargedAmount: number,
+  amountToInteger: (amount: number) => number,
+): string {
+  return `${identifier}|${formatJerusalemDate(date)}|${amountToInteger(chargedAmount)}`;
+}
+
 export type RetryConfig = {
   maxRetries: number;
   initialDelay: number;
@@ -519,16 +553,30 @@ export class ActualImporter {
     scraperTransactions: ScraperTransaction[],
     actualApi: ActualApi,
   ): ActualTransaction[] {
+    // Pending transactions are skipped; they will be imported once the bank marks them completed.
+    const pending = scraperTransactions.filter((t) => t.status !== "completed");
+    if (pending.length) {
+      logger.info(
+        {
+          accountId,
+          count: pending.length,
+          pending: pending.map((t) => ({ date: t.date, amount: t.chargedAmount })),
+        },
+        `Skipping pending transactions`,
+      );
+    }
+
     return scraperTransactions
+      .filter((t) => t.status === "completed")
       .map((t) => {
-        // Skip transactions that are not completed or don't have an identifier
+        // Skip transactions that don't have an identifier
         if (!t.identifier) {
           logger.warn({ txn: t }, `Skipping transaction without identifier`);
           return null;
         }
 
         return {
-          imported_id: `${t.identifier}`,
+          imported_id: buildImportedId(t.identifier, t.date, t.chargedAmount, actualApi.utils.amountToInteger),
           payee_name: t.description,
           account: accountId,
           date: new Date(t.date),

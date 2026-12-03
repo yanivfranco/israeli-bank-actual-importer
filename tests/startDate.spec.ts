@@ -375,8 +375,8 @@ describe("Transaction Mapping", () => {
     const result = (importer as any).createActualTxnsFromScraperTxns("acc-1", transactions, mockApi);
 
     expect(result).toHaveLength(2);
-    expect(result[0].imported_id).toBe("tx1");
-    expect(result[1].imported_id).toBe("tx3");
+    expect(result[0].imported_id).toBe("tx1|2026-01-01|-10000");
+    expect(result[1].imported_id).toBe("tx3|2026-01-03|-20000");
   });
 
   it("should map amounts using amountToInteger", () => {
@@ -394,7 +394,7 @@ describe("Transaction Mapping", () => {
     expect(result[0].amount).toBe(-15250);
   });
 
-  it("should set cleared based on transaction status", () => {
+  it("should skip pending transactions and mark completed ones as cleared", () => {
     const importer = new ActualImporter(createTestConfig());
     const mockApi = {
       utils: { amountToInteger: (n: number) => Math.round(n * 100) },
@@ -407,7 +407,8 @@ describe("Transaction Mapping", () => {
 
     const result = (importer as any).createActualTxnsFromScraperTxns("acc-1", transactions, mockApi);
 
+    expect(result).toHaveLength(1);
+    expect(result[0].imported_id).toBe("tx1|2026-01-01|-10000");
     expect(result[0].cleared).toBe(true);
-    expect(result[1].cleared).toBe(false);
   });
 });
